@@ -3,3 +3,6 @@
 *.gif
 !docs/*.gif
 octave-workspace
+out/
+__pycache__/
+*.mp4

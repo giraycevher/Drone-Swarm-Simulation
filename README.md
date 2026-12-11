@@ -5,7 +5,14 @@ A small 4-agent swarm that gathers around a target and then follows it when it s
 - **Kinematic:** each agent's velocity is set to the commanded velocity at every step.
 - **Dynamics:** each agent is a point mass driven by a velocity loop with an acceleration limit.
 
-The MATLAB version is in [`matlab/`](matlab). It needs base MATLAB only (no toolboxes). An earlier Python/MuJoCo version of the same idea will be added to `python/`.
+There are two independent implementations of the same model:
+
+- [`matlab/`](matlab): base MATLAB only, no toolboxes.
+- [`python/`](python): MuJoCo, where in dynamics mode each agent is a free rigid body under gravity and the commands are applied as forces.
+
+Both give the same results (see [Results](#results)), which serves as a cross-check of each implementation.
+
+<p align="center"><img src="docs/swarm_dynamics.gif" width="480" alt="MuJoCo dynamics run"/></p>
 
 ![Results](docs/results.png)
 
@@ -31,17 +38,21 @@ with gravity assumed to be cancelled by vertical thrust. For a constant command 
 
 Integration is semi-implicit Euler with `dt = 2 ms`.
 
+**MuJoCo version.** In dynamics mode the agents are 1 kg free bodies under gravity. The horizontal force is `m · a_cmd` from the law above, the vertical force is `m·g` plus a PD altitude hold, and a small damping torque keeps the bodies from spinning. Forces are applied through `data.xfrc_applied` and integrated by MuJoCo. Collisions are disabled, so the spacing comes only from the swarm law.
+
 ## Results
 
-Output of `swarm_main.m` with the default parameters in `swarm_params.m`:
+Default parameters, both implementations:
 
-| | Kinematic | Dynamics |
-|---|---|---|
-| Minimum inter-agent distance | 1.651 m | 1.638 m |
-| Final inter-agent distance | 1.651 m | 1.651 m |
-| Mean speed at t = 0.1 s | 1.961 m/s | 0.600 m/s |
-| Mean speed, last 5 s | 1.000 m/s | 1.000 m/s |
-| Thrust limit active | – | 1.5% of agent-steps |
+| | Kinematic (MATLAB) | Kinematic (MuJoCo) | Dynamics (MATLAB) | Dynamics (MuJoCo) |
+|---|---|---|---|---|
+| Minimum inter-agent distance | 1.651 m | 1.651 m | 1.638 m | 1.638 m |
+| Final inter-agent distance | 1.651 m | 1.651 m | 1.651 m | 1.651 m |
+| Mean speed at t = 0.1 s | 1.961 m/s | 1.960 m/s | 0.600 m/s | 0.612 m/s |
+| Mean speed, last 5 s | 1.000 m/s | 1.000 m/s | 1.000 m/s | 1.000 m/s |
+| Thrust limit active | – | – | 1.5% | 1.5% |
+
+The small difference at t = 0.1 s is a one-step offset in how the two scripts log time (`a_max · dt = 6 × 0.002 = 0.012 m/s`). The MuJoCo altitude hold keeps every agent within 0.1 mm of the 2 m flight altitude.
 
 What the comparison shows:
 
@@ -53,12 +64,26 @@ Limitations: point masses instead of a quadrotor model, four agents, one scenari
 
 ## How to run
 
+**MATLAB**
+
 ```matlab
 cd matlab
 swarm_main            % runs both modes, plots the results and prints the table
 ```
 
 To watch or save an animation, set the `if false` block at the end of `swarm_main.m` to `true`. Parameters are in `swarm_params.m`.
+
+**Python / MuJoCo**
+
+```bash
+cd python
+pip install -r requirements.txt
+python swarm_mujoco.py              # both modes, saves out/results.png and out/metrics.csv
+python swarm_mujoco.py --viewer     # also watch the dynamics run in the MuJoCo viewer
+python swarm_mujoco.py --video      # also record out/swarm_dynamics.mp4
+```
+
+Parameters are in the `Params` dataclass at the top of `swarm_mujoco.py`.
 
 ## Files
 
@@ -71,8 +96,13 @@ matlab/
 ├── target_state.m         # target position and velocity over time
 ├── plot_swarm_results.m   # trajectories, minimum distance, mean speed
 └── animate_swarm.m        # optional playback and GIF export
+python/
+├── swarm_mujoco.py        # MuJoCo model, both modes, plots, CSV, optional viewer/video
+└── requirements.txt
 docs/
-└── results.png            # result figure (rendered with GNU Octave)
+├── results.png            # MATLAB result figure (rendered with GNU Octave)
+├── results_python.png     # MuJoCo result figure
+└── swarm_dynamics.gif     # MuJoCo dynamics run
 ```
 
 ## License
