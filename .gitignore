@@ -1,0 +1,5 @@
+*.asv
+*.mat
+*.gif
+!docs/*.gif
+octave-workspace
