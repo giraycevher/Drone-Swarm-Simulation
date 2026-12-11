@@ -5,14 +5,12 @@ A small 4-agent swarm that gathers around a target and then follows it when it s
 - **Kinematic:** each agent's velocity is set to the commanded velocity at every step.
 - **Dynamics:** each agent is a point mass driven by a velocity loop with an acceleration limit.
 
-There are two independent implementations of the same model:
+There are three levels of agent model:
 
-- [`matlab/`](matlab): base MATLAB only, no toolboxes.
-- [`python/`](python): MuJoCo, where in dynamics mode each agent is a free rigid body under gravity and the commands are applied as forces.
+- **Kinematic** and **point mass**, implemented twice: in [`matlab/`](matlab) (base MATLAB, no toolboxes) and in [`python/swarm_mujoco.py`](python/swarm_mujoco.py) (MuJoCo). Both give the same results (see [Results](#results)), which serves as a cross-check of each implementation.
+- **Quadrotor** in [`python/swarm_quadrotor.py`](python/swarm_quadrotor.py): each agent is a Skydio X2 rigid body moved only by its four rotor thrusts, under a cascade controller (velocity → attitude → rotor mixing). See [Quadrotor model](#quadrotor-model).
 
-Both give the same results (see [Results](#results)), which serves as a cross-check of each implementation.
-
-<p align="center"><img src="docs/swarm_dynamics.gif" width="480" alt="MuJoCo dynamics run"/></p>
+<p align="center"><img src="docs/swarm_quadrotor.gif" width="480" alt="MuJoCo quadrotor swarm"/></p>
 
 ![Results](docs/results.png)
 
@@ -62,7 +60,40 @@ What the comparison shows:
 - In kinematic mode the speed jumps to the command instantly. In dynamics mode the first 0.1 s is limited by thrust, not by the velocity loop: the agents start ~2 m/s away from their command, so `k_vel/m · 2 = 30 m/s²` is clipped to `a_max = 6 m/s²`, and the speed after 0.1 s is `6 × 0.1 = 0.6 m/s`, as in the table. The speed also briefly overshoots 1 m/s when the target starts moving at t = 5 s.
 - Because of the lag, the dynamic agents get slightly closer during the gathering phase (1.638 m vs 1.651 m). With this tuning the difference is small, but it is the effect that grows when the velocity loop is slow compared with the separation term.
 
-Limitations: point masses instead of a quadrotor model, four agents, one scenario, no sensing delay or noise.
+Limitations: four agents, one scenario, no sensing delay or noise, no rotor dynamics or aerodynamic drag in the quadrotor model.
+
+## Quadrotor model
+
+`swarm_quadrotor.py` keeps the same swarm law but replaces the point mass with a full rigid body: mass 1.325 kg and inertia from the Skydio X2 model in MuJoCo Menagerie, four rotor thrust actuators (0–13 N each, rotor positions and yaw-drag coefficient from the same model). A drone can only accelerate sideways by tilting, so the swarm command goes through a cascade:
+
+| Loop | Law |
+|---|---|
+| Velocity | `a_cmd = sat(k_vel (v_des − v))`, altitude PD for `a_z` |
+| Thrust vector | `F_des = m (a_cmd + g e_z)`, collective thrust `T = F_des · b₃` |
+| Attitude setpoint | body z axis along `F_des` (tilt limited to 35°), zero yaw |
+| Attitude | geometric SO(3) controller (Lee et al., 2010): `e_R = ½ (R_dᵀR − RᵀR_d)^∨`, `τ = J(−ω_n² e_R − 2ζω_n ω) + ω × Jω` |
+| Mixer | `[T, τ_x, τ_y, τ_z]` → four rotor thrusts; thrust, roll and pitch first, yaw only gets the remaining headroom |
+
+Two things had to change compared with the point-mass model, and both are standard multirotor practice:
+
+- **Loop separation.** With the point-mass gain `k_vel = 15 1/s`, the velocity loop is almost as fast as the attitude loop (`ω_n = 20 rad/s`) and the two loops interact: the drones oscillate and saturate their rotors. The quadrotor uses `k_vel = 3 1/s`, about seven times slower than the attitude loop.
+- **Yaw priority.** The X2 produces only 0.0201 N·m of yaw torque per newton of thrust, so even a small yaw correction asks for large thrust differences. Giving yaw only the headroom left after thrust, roll and pitch (as flight stacks such as PX4 do) keeps it from saturating the rotors and disturbing roll and pitch.
+
+Result, compared with the point-mass model:
+
+| | Point mass | Quadrotor |
+|---|---|---|
+| Minimum inter-agent distance | 1.638 m | 1.416 m |
+| Final inter-agent distance | 1.651 m | 1.651 m |
+| Mean speed, last 5 s | 1.000 m/s | 1.000 m/s |
+| Max altitude error | < 0.1 mm | 8 mm |
+| Max tilt angle | – | 28.7° |
+| Max rotor thrust | – | 8.9 N (limit 13 N, hover 3.25 N) |
+| Rotor limits active | – | 0.4% of agent-steps |
+
+![Quadrotor results](docs/results_quadrotor.png)
+
+The final formation is the same, but the slower velocity loop makes the gathering phase underdamped: the agents overshoot into each other's separation radius and come 0.22 m closer than the point masses before settling. This is the trade-off a real multirotor swarm faces: the swarm layer has to be tuned for the vehicle's response, not for an ideal point mass.
 
 ## How to run
 
@@ -84,6 +115,10 @@ python swarm_mujoco.py              # both modes, saves out/results.png and out/
 python swarm_mujoco.py --viewer     # also watch the dynamics run in the MuJoCo viewer
 python swarm_mujoco.py --video      # also record out/swarm_dynamics.mp4
 python swarm_mujoco.py --spheres    # draw agents as spheres instead of the drone mesh
+
+python swarm_quadrotor.py           # quadrotor model, saves out_quad/results_quadrotor.png and a CSV
+python swarm_quadrotor.py --viewer  # watch it live
+python swarm_quadrotor.py --video   # record out_quad/swarm_quadrotor.mp4
 ```
 
 Parameters are in the `Params` dataclass at the top of `swarm_mujoco.py`.
@@ -100,13 +135,15 @@ matlab/
 ├── plot_swarm_results.m   # trajectories, minimum distance, mean speed
 └── animate_swarm.m        # optional playback and GIF export
 python/
-├── swarm_mujoco.py        # MuJoCo model, both modes, plots, CSV, optional viewer/video
+├── swarm_mujoco.py        # kinematic and point-mass modes, plots, CSV, optional viewer/video
+├── swarm_quadrotor.py     # quadrotor model: 4 rotor thrusts, cascade controller, mixer
 ├── requirements.txt
 └── assets/skydio_x2/      # drone mesh and texture from MuJoCo Menagerie (Apache-2.0)
 docs/
 ├── results.png            # MATLAB result figure (rendered with GNU Octave)
-├── results_python.png     # MuJoCo result figure
-└── swarm_dynamics.gif     # MuJoCo dynamics run
+├── results_python.png     # MuJoCo point-mass result figure
+├── results_quadrotor.png  # quadrotor result figure
+└── swarm_quadrotor.gif    # quadrotor run
 ```
 
 ## License
