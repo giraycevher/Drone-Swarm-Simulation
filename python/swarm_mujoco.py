@@ -65,19 +65,42 @@ class Params:
     T: float = 25.0          # duration [s]
 
 
-def build_model(p: Params) -> mujoco.MjModel:
-    """N spherical agents with free joints. Collisions are disabled so the
-    spacing comes only from the swarm law."""
+ASSET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "skydio_x2")
+
+
+def build_model(p: Params, drone_mesh: bool = True) -> mujoco.MjModel:
+    """N agents with free joints. Collisions are disabled so the spacing comes
+    only from the swarm law.
+
+    Each agent's mass comes from an invisible sphere of mass p.m. With
+    drone_mesh=True the Skydio X2 mesh from MuJoCo Menagerie is added as a
+    massless visual geom, so the dynamics are identical with or without it.
+    A coloured ring under each drone tells the agents apart."""
+    use_mesh = drone_mesh and os.path.isfile(os.path.join(ASSET_DIR, "X2_lowpoly.obj"))
     bodies = []
     colors = ["0.2 0.4 0.9 1", "0.9 0.4 0.2 1", "0.2 0.7 0.3 1", "0.6 0.3 0.8 1"]
     for i in range(p.n):
         x, y = p.pos0[i]
+        if use_mesh:
+            visual = f"""
+          <geom type="mesh" mesh="x2" material="x2" quat="0 0 1 1" mass="0"
+                contype="0" conaffinity="0"/>
+          <geom type="cylinder" size="0.12 0.004" pos="0 0 -0.03" mass="0" rgba="{colors[i % 4]}"
+                contype="0" conaffinity="0"/>"""
+            mass_rgba = "0 0 0 0"
+        else:
+            visual = ""
+            mass_rgba = colors[i % 4]
         bodies.append(f"""
         <body name="agent_{i}" pos="{x} {y} {p.z_ref}">
           <freejoint/>
-          <geom type="sphere" size="0.25" mass="{p.m}" rgba="{colors[i % 4]}"
-                contype="0" conaffinity="0"/>
+          <geom type="sphere" size="0.25" mass="{p.m}" rgba="{mass_rgba}"
+                contype="0" conaffinity="0"/>{visual}
         </body>""")
+    mesh_assets = f"""
+        <texture name="x2" type="2d" file="{ASSET_DIR}/X2_lowpoly_texture_SpinningProps_1024.png"/>
+        <material name="x2" texture="x2"/>
+        <mesh name="x2" file="{ASSET_DIR}/X2_lowpoly.obj" scale="0.01 0.01 0.01"/>""" if use_mesh else ""
     xml = f"""
     <mujoco model="swarm">
       <option timestep="{p.dt}" gravity="0 0 -9.81" integrator="implicitfast"/>
@@ -88,7 +111,7 @@ def build_model(p: Params) -> mujoco.MjModel:
       <asset>
         <texture name="grid" type="2d" builtin="checker" rgb1="0.75 0.77 0.80" rgb2="0.62 0.65 0.70"
                  width="512" height="512" mark="edge" markrgb="0.45 0.47 0.52"/>
-        <material name="grid" texture="grid" texrepeat="40 40"/>
+        <material name="grid" texture="grid" texrepeat="40 40"/>{mesh_assets}
       </asset>
       <worldbody>
         <light pos="0 0 20" dir="0 0 -1" directional="true" diffuse="0.35 0.35 0.35"/>
@@ -133,8 +156,8 @@ def desired_velocity(pos: np.ndarray, r_tgt: np.ndarray, v_tgt: np.ndarray, p: P
 # ---------------------------------------------------------------------------
 # Simulation
 # ---------------------------------------------------------------------------
-def simulate(p: Params, mode: str, viewer=False, video_path=None):
-    model = build_model(p)
+def simulate(p: Params, mode: str, viewer=False, video_path=None, drone_mesh=True):
+    model = build_model(p, drone_mesh)
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
 
@@ -162,7 +185,7 @@ def simulate(p: Params, mode: str, viewer=False, video_path=None):
         renderer = mujoco.Renderer(model, 720, 960)
         cam = mujoco.MjvCamera()
         cam.type = mujoco.mjtCamera.mjCAMERA_FREE
-        cam.elevation, cam.distance = -60, 10
+        cam.elevation, cam.distance = -40, 6
 
     for k in range(K):
         t = data.time
@@ -286,6 +309,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--viewer", action="store_true", help="watch the dynamics run in the MuJoCo viewer")
     ap.add_argument("--video", action="store_true", help="record the dynamics run to MP4")
+    ap.add_argument("--spheres", action="store_true", help="draw agents as spheres instead of the Skydio X2 mesh")
     ap.add_argument("--out-dir", default="out")
     args = ap.parse_args()
 
@@ -293,7 +317,8 @@ def main():
     os.makedirs(args.out_dir, exist_ok=True)
     logK = simulate(p, "kinematic")
     logD = simulate(p, "dynamics", viewer=args.viewer,
-                    video_path=os.path.join(args.out_dir, "swarm_dynamics.mp4") if args.video else None)
+                    video_path=os.path.join(args.out_dir, "swarm_dynamics.mp4") if args.video else None,
+                    drone_mesh=not args.spheres)
     summary(logK, logD, p)
     plot(logK, logD, p, os.path.join(args.out_dir, "results.png"))
     save_csv(logK, logD, os.path.join(args.out_dir, "metrics.csv"))

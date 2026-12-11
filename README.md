@@ -40,6 +40,8 @@ Integration is semi-implicit Euler with `dt = 2 ms`.
 
 **MuJoCo version.** In dynamics mode the agents are 1 kg free bodies under gravity. The horizontal force is `m · a_cmd` from the law above, the vertical force is `m·g` plus a PD altitude hold, and a small damping torque keeps the bodies from spinning. Forces are applied through `data.xfrc_applied` and integrated by MuJoCo. Collisions are disabled, so the spacing comes only from the swarm law.
 
+The drones are drawn with the Skydio X2 mesh from [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie/tree/main/skydio_x2) (Apache-2.0). The mesh is visual only: each agent's 1 kg mass comes from an invisible sphere, so the dynamics are the same with or without it (`--spheres` draws plain spheres instead).
+
 ## Results
 
 Default parameters, both implementations:
@@ -81,6 +83,7 @@ pip install -r requirements.txt
 python swarm_mujoco.py              # both modes, saves out/results.png and out/metrics.csv
 python swarm_mujoco.py --viewer     # also watch the dynamics run in the MuJoCo viewer
 python swarm_mujoco.py --video      # also record out/swarm_dynamics.mp4
+python swarm_mujoco.py --spheres    # draw agents as spheres instead of the drone mesh
 ```
 
 Parameters are in the `Params` dataclass at the top of `swarm_mujoco.py`.
@@ -98,7 +101,8 @@ matlab/
 └── animate_swarm.m        # optional playback and GIF export
 python/
 ├── swarm_mujoco.py        # MuJoCo model, both modes, plots, CSV, optional viewer/video
-└── requirements.txt
+├── requirements.txt
+└── assets/skydio_x2/      # drone mesh and texture from MuJoCo Menagerie (Apache-2.0)
 docs/
 ├── results.png            # MATLAB result figure (rendered with GNU Octave)
 ├── results_python.png     # MuJoCo result figure
@@ -107,4 +111,4 @@ docs/
 
 ## License
 
-MIT
+MIT, except `python/assets/skydio_x2/`, which comes from MuJoCo Menagerie under the Apache License 2.0 (see the LICENSE and NOTICE.md in that folder).
